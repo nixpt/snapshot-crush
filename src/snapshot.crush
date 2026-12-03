@@ -1,0 +1,137 @@
+// snapshot.crush — golden-file (approval) testing for Crush programs.
+//
+// A snapshot is a text file checked into the repository next to the test. The
+// test renders its output and compares it byte for byte; a mismatch returns a
+// unified diff of stored vs actual, produced with diff.crush.
+//
+//   let snap = snapshot.snapshot_new("tests/snapshots")
+//   let r = snapshot.snapshot_check(snap, "cron list basic", output)
+//   assert_true(r.ok, r["diff"])          // r["diff"] is the patch on mismatch
+//
+// Nothing is written unless you approve: either `snapshot_approve` for one
+// case, or `snapshot_configure(snap, {"approve": true})` for a whole run
+// (typically driven by UPDATE_SNAPSHOTS=1 in the caller). The library needs the
+// filesystem sandbox (`--fs`), so it is opt-in, unlike crush-test itself.
+//
+// Names are slugged to keep files safe: lowercase, [a-z0-9-] only, runs of
+// "-" collapsed and trimmed, empty -> "snapshot". Directories are not created
+// for names, so a snapshot cannot escape `dir`.
+
+import diff
+
+fn ensure_dir(dir) {
+    if dir == "" { return 0 }
+    if fs.exists(dir) != 1 { fs.mkdir(dir) }
+    return 0
+}
+
+fn is_kept(code) {
+    if code >= 97 && code <= 122 { return true }
+    if code >= 48 && code <= 57 { return true }
+    return false
+}
+
+// "Cron: list/basic!" -> "cron-list-basic"; "" and "..." -> "snapshot".
+pub fn snapshot_slug(name) {
+    let text = str.to_lower(name)
+    let slug = ""
+    let previous_dash = false
+    let i = 0
+    while i < str.len(text) {
+        let c = str.char_at(text, i)
+        if is_kept(conv.ord(c)) {
+            slug = slug + c
+            previous_dash = false
+        } else if previous_dash == false {
+            slug = slug + "-"
+            previous_dash = true
+        }
+        i = i + 1
+    }
+    if str.starts_with(slug, "-") { slug = slug[1:str.len(slug)] }
+    if str.ends_with(slug, "-") { slug = slug[0:str.len(slug) - 1] }
+    if slug == "" { return "snapshot" }
+    return slug
+}
+
+// A snapshot store: directory, file extension, and whether approvals write.
+pub fn snapshot_new(dir) {
+    return {"dir": dir, "ext": ".txt", "approve": false}
+}
+
+// Merge settings: "ext" (default ".txt") and "approve" (default false).
+pub fn snapshot_configure(snap, settings) {
+    for key in collections.keys(settings) {
+        if key == "ext" { snap["ext"] = settings[key] }
+        if key == "approve" { snap["approve"] = settings[key] }
+    }
+    return snap
+}
+
+pub fn snapshot_approved(snap) {
+    return snap["approve"]
+}
+
+pub fn snapshot_path(snap, name) {
+    return snap["dir"] + "/" + snapshot_slug(name) + snap["ext"]
+}
+
+pub fn snapshot_exists(snap, name) {
+    return fs.exists(snapshot_path(snap, name)) == 1
+}
+
+// The stored text: {ok, text, error}.
+pub fn snapshot_read(snap, name) {
+    let path = snapshot_path(snap, name)
+    if fs.exists(path) != 1 {
+        return {"ok": false, "text": "", "error": "no snapshot at " + path}
+    }
+    return {"ok": true, "text": fs.read(path), "error": ""}
+}
+
+// Write the file, creating `dir` when it is missing.
+pub fn snapshot_write(snap, name, text) {
+    let path = snapshot_path(snap, name)
+    ensure_dir(snap["dir"])
+    fs.write(path, text)
+    return {"ok": true, "path": path, "error": ""}
+}
+
+// Approve one case: always writes.
+pub fn snapshot_approve(snap, name, text) {
+    return snapshot_write(snap, name, text)
+}
+
+// Delete one snapshot (no error when it is already gone).
+pub fn snapshot_remove(snap, name) {
+    let path = snapshot_path(snap, name)
+    if fs.exists(path) == 1 { fs.rm(path) }
+    return {"ok": true, "path": path, "error": ""}
+}
+
+// Compare `text` with the stored snapshot.
+//
+// status is "match", "created", "updated", "missing" or "mismatch"; only an
+// approve-configured store writes on a miss or a difference. On "mismatch",
+// `diff` is a unified patch from the stored text to `text`.
+pub fn snapshot_check(snap, name, text) {
+    let path = snapshot_path(snap, name)
+    if fs.exists(path) != 1 {
+        if snap["approve"] {
+            snapshot_write(snap, name, text)
+            return {"ok": true, "status": "created", "path": path, "diff": "", "error": ""}
+        }
+        let hint = "no snapshot at " + path + " (approve it to create the file)"
+        return {"ok": false, "status": "missing", "path": path, "diff": hint, "error": ""}
+    }
+    let stored = fs.read(path)
+    if stored == text {
+        return {"ok": true, "status": "match", "path": path, "diff": "", "error": ""}
+    }
+    if snap["approve"] {
+        snapshot_write(snap, name, text)
+        return {"ok": true, "status": "updated", "path": path, "diff": "", "error": ""}
+    }
+    let patch = diff.diff_unified(stored, text, "snapshot/" + snapshot_slug(name), "actual")
+    return {"ok": false, "status": "mismatch", "path": path, "diff": patch, "error": ""}
+}

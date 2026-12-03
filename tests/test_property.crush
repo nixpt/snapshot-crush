@@ -1,0 +1,49 @@
+// Seeded property tests: whatever was approved always matches afterwards, and
+// a failing check never touches the stored file.
+
+import snapshot
+import crush_test { suite_new, suite_prop, suite_run, assert_eq, assert_true }
+
+fn gen_text(_i) {
+    let lines = []
+    let n = math.random_int(0, 4)
+    let k = 0
+    while k < n {
+        lines = lines + ["line " + conv.to_str(math.random_int(0, 99))]
+        k = k + 1
+    }
+    let text = str.join(lines, "\n")
+    if math.random_int(0, 1) == 0 { text = text + "\n" }
+    return text
+}
+
+fn main() {
+    let s = suite_new("snapshot.property", "tests/test_property.crush")
+    let snap = snapshot.snapshot_new("tests/.snap-tmp")
+
+    suite_prop(s, "an approved snapshot always matches", 5, 25, |_i| {
+        return gen_text(0)
+        }, |text| {
+            let name = "prop " + conv.to_str(math.random_int(0, 100000))
+            snapshot.snapshot_approve(snap, name, text)
+            let r = snapshot.snapshot_check(snap, name, text)
+            assert_true(r["ok"], "matches after approval")
+            assert_eq(snapshot.snapshot_read(snap, name)["text"], text, "stored text is exact")
+            snapshot.snapshot_remove(snap, name)
+    })
+
+    suite_prop(s, "a failing check leaves the file alone", 9, 20, |_i| {
+        return [gen_text(0), gen_text(1)]
+        }, |pair| {
+            let name = "keep " + conv.to_str(math.random_int(0, 100000))
+            snapshot.snapshot_approve(snap, name, pair[0])
+            let r = snapshot.snapshot_check(snap, name, pair[1])
+            if pair[0] != pair[1] {
+                assert_true(r["ok"] == false, "different text fails")
+                assert_eq(snapshot.snapshot_read(snap, name)["text"], pair[0], "file unchanged")
+            }
+            snapshot.snapshot_remove(snap, name)
+    })
+
+    suite_run(s, "text", "")
+}

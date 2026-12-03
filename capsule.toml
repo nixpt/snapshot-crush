@@ -1,0 +1,15 @@
+[capsule]
+name        = "snapshot"
+version     = "0.1.0"
+description = "Pure-Crush golden-file (approval) testing: byte-exact comparison, unified diffs on mismatch, explicit approval, and safe snapshot file names. Needs the filesystem sandbox."
+entry       = "src/snapshot.crush"
+language    = "crush"
+category    = "library"
+
+[capabilities]
+required = ["fs.exists", "fs.read", "fs.write", "fs.mkdir", "fs.rm"]
+optional = []
+
+[[dependencies]]
+name = "diff"
+path = "../diff-crush"

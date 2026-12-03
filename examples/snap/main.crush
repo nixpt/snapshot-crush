@@ -1,0 +1,53 @@
+// examples/snap — a command line over snapshot.crush, for shell test suites
+// that produce golden output.
+//
+//   ./run.sh check tests/snapshots "cron list" out.txt
+//   ./run.sh approve tests/snapshots "cron list" out.txt
+//   UPDATE_SNAPSHOTS=1 ./run.sh check ...     # create/rewrite instead of failing
+//
+// Paths are relative to the directory you run it from, which is the filesystem
+// sandbox root. check prints the unified diff on a mismatch and exits 1.
+
+import snapshot
+import facet { facet_run, facet_fail }
+
+fn open_store(dir) {
+    let store = snapshot.snapshot_new(dir)
+    let update = false
+    if env.get("UPDATE_SNAPSHOTS") == "1" { update = true }
+    return snapshot.snapshot_configure(store, {"approve": update})
+}
+
+fn read_file(spec, command, path) {
+    if fs.exists(path) != 1 { facet_fail(spec, command + ": no such file: " + path) }
+    return fs.read(path)
+}
+
+fn do_check(spec, args) {
+    let store = open_store(args.dir)
+    let text = read_file(spec, "check", args.file)
+    let r = snapshot.snapshot_check(store, args.name, text)
+    if r["ok"] {
+        io.print(r["status"] + " " + r["path"])
+        return 0
+    }
+    if r["status"] == "mismatch" { print(r["diff"]) }
+    io.print(r["status"] + " " + r["path"])
+    // A failed check must be visible to the shell harness.
+    sys.exit(1)
+}
+
+fn do_approve(spec, args) {
+    let text = read_file(spec, "approve", args.file)
+    let w = snapshot.snapshot_approve(open_store(args.dir), args.name, text)
+    io.print("approved " + w["path"])
+    return 0
+}
+
+fn main() {
+    let check_cmd = { name: "check", help: "compare a file with its snapshot", positionals: [{ name: "dir", required: true, help: "snapshot directory" }, { name: "name", required: true, help: "case name" }, { name: "file", required: true, help: "file with the actual output" }] }
+    let approve_cmd = { name: "approve", help: "write or rewrite a snapshot from a file", positionals: [{ name: "dir", required: true, help: "snapshot directory" }, { name: "name", required: true, help: "case name" }, { name: "file", required: true, help: "file with the actual output" }] }
+
+    let spec = { name: "snap", version: "0.1.0", about: "Golden-file checks for shell test suites.", epilog: "Exit status: 0 ok, 1 mismatch or missing, 2 bad arguments.", subcommands: [check_cmd, approve_cmd] }
+    facet_run(spec, { check: |args| => do_check(spec, args), approve: |args| => do_approve(spec, args) })
+}

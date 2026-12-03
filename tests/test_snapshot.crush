@@ -1,0 +1,101 @@
+import snapshot
+import crush_test { suite_new, suite_test, suite_run, assert_eq, assert_true, assert_false }
+import crush_test { assert_contains }
+
+fn store() {
+    return snapshot.snapshot_new("tests/.snap-tmp")
+}
+
+fn main() {
+    let s = suite_new("snapshot.crush", "tests/test_snapshot.crush")
+
+    suite_test(s, "approve writes the file and check then matches exactly", || {
+        let snap = store()
+        let wrote = snapshot.snapshot_approve(snap, "greeting", "hello\nworld\n")
+        assert_true(wrote["ok"], "approved")
+        assert_true(snapshot.snapshot_exists(snap, "greeting"), "file exists")
+
+        let r = snapshot.snapshot_check(snap, "greeting", "hello\nworld\n")
+        assert_true(r["ok"], "matches")
+        assert_eq(r["status"], "match", "status")
+        assert_eq(r["diff"], "", "no diff")
+        assert_eq(snapshot.snapshot_read(snap, "greeting")["text"], "hello\nworld\n", "stored text")
+    })
+
+    suite_test(s, "an empty snapshot is a snapshot", || {
+        let snap = store()
+        snapshot.snapshot_approve(snap, "empty", "")
+        let r = snapshot.snapshot_check(snap, "empty", "")
+        assert_true(r["ok"], "empty matches empty")
+        assert_eq(snapshot.snapshot_read(snap, "empty")["text"], "", "stored empty")
+    })
+
+    suite_test(s, "a missing snapshot fails and says how to create it", || {
+        let snap = store()
+        let name = "never written"
+        let r = snapshot.snapshot_check(snap, name, "value\n")
+        assert_false(r["ok"], "missing fails")
+        assert_eq(r["status"], "missing", "status")
+        assert_contains(r["path"], "never-written.txt", "slugged path")
+        assert_contains(r["diff"], "approve it to create the file", "hint")
+        assert_false(snapshot.snapshot_exists(snap, name), "nothing written")
+    })
+
+    suite_test(s, "a change returns a diff and leaves the file alone", || {
+        let snap = store()
+        snapshot.snapshot_approve(snap, "changed", "hello\n")
+        let r = snapshot.snapshot_check(snap, "changed", "hello\nthere\n")
+        assert_false(r["ok"], "mismatch fails")
+        assert_eq(r["status"], "mismatch", "status")
+        assert_contains(r["diff"], "+there", "added line in the patch")
+        assert_contains(r["diff"], "--- snapshot/changed", "named old side")
+        assert_eq(snapshot.snapshot_read(snap, "changed")["text"], "hello\n", "file untouched")
+    })
+
+    suite_test(s, "approve mode creates and rewrites, reporting which", || {
+        let snap = snapshot.snapshot_configure(store(), {"approve": true})
+        assert_true(snapshot.snapshot_approved(snap), "configured")
+
+        let created = snapshot.snapshot_check(snap, "auto", "one\n")
+        assert_true(created["ok"], "created")
+        assert_eq(created["status"], "created", "status created")
+
+        let updated = snapshot.snapshot_check(snap, "auto", "two\n")
+        assert_true(updated["ok"], "updated")
+        assert_eq(updated["status"], "updated", "status updated")
+        assert_eq(snapshot.snapshot_read(snap, "auto")["text"], "two\n", "rewritten")
+
+        let same = snapshot.snapshot_check(snap, "auto", "two\n")
+        assert_eq(same["status"], "match", "matches after approval")
+    })
+
+    suite_test(s, "names are slugged into safe file names", || {
+        assert_eq(snapshot.snapshot_slug("Cron: list/basic!"), "cron-list-basic", "punctuation")
+        assert_eq(snapshot.snapshot_slug("  spaced  out  "), "spaced-out", "collapsed")
+        assert_eq(snapshot.snapshot_slug(""), "snapshot", "empty name")
+        assert_eq(snapshot.snapshot_slug("../escape"), "escape", "no traversal")
+        let snap = store()
+        assert_eq(snapshot.snapshot_path(snap, "a/b"), "tests/.snap-tmp/a-b.txt", "path")
+        let upper = snapshot.snapshot_path(snap, "UPPER case")
+        assert_eq(upper, "tests/.snap-tmp/upper-case.txt", "lowercased")
+    })
+
+    suite_test(s, "the extension is configurable", || {
+        let snap = snapshot.snapshot_configure(store(), {"ext": ".snap"})
+        assert_eq(snapshot.snapshot_path(snap, "tail"), "tests/.snap-tmp/tail.snap", "extension")
+        snapshot.snapshot_approve(snap, "tail", "x\n")
+        assert_true(snapshot.snapshot_exists(snap, "tail"), "written with .snap")
+        assert_eq(snapshot.snapshot_check(snap, "tail", "x\n")["status"], "match", "checks by name")
+    })
+
+    suite_test(s, "remove deletes a snapshot and is quiet when it is gone", || {
+        let snap = store()
+        snapshot.snapshot_approve(snap, "temporary", "x\n")
+        assert_true(snapshot.snapshot_exists(snap, "temporary"), "exists")
+        assert_true(snapshot.snapshot_remove(snap, "temporary")["ok"], "removed")
+        assert_false(snapshot.snapshot_exists(snap, "temporary"), "gone")
+        assert_true(snapshot.snapshot_remove(snap, "temporary")["ok"], "second removal is fine")
+    })
+
+    suite_run(s, "text", "")
+}
