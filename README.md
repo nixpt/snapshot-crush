@@ -101,3 +101,8 @@ entry that imports a dependency, the checker reports no capabilities at all
 (it works for a program with `main`, and for libraries without imports).
 `check` still passes, and the grants are genuinely required — the library does
 nothing without `--fs`.
+
+## License
+
+Licensed under either of [MIT](LICENSE-MIT) or [Apache License 2.0](LICENSE-APACHE) at
+your option.
